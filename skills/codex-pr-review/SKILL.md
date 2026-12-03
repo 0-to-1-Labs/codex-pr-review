@@ -4,14 +4,14 @@ description: Review a pull request with a dual-family pipeline (OpenAI Codex + C
 license: MIT
 metadata:
   author: sasser
-  version: 2.1.0
+  version: 2.2.0
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review.sh *)
 argument-hint: "[PR_NUMBER|PR_URL] [--mode auto|initial|followup|delta] [--threshold FLOAT] [--model-codex MODEL] [--model-claude MODEL] [--model-verifier MODEL] [--max-budget-usd USD] [--max-verify-findings N] [--chunker auto|ast|hunk] [--review-rules PATH] [--max-parallel INT] [--max-diff-lines INT] [--chunk-size INT] [--no-verify] [--no-deterministic] [--deterministic] [--deterministic-autodetect] [--dry-run]"
 ---
 
 # Codex PR Review (v2)
 
-Reviews a pull request with Codex (`gpt-6.1-sol`) and Claude (`opus`) in parallel per chunk. Every LLM finding is verified against source by the other family before posting. A deterministic floor (lint / typecheck / tests on changed lines) adds tool-grounded findings. Codex also runs the final synthesis (merge, dedupe, label). Full reference: the plugin README.
+Reviews a pull request with Codex (`gpt-6.2-sol`) and Claude (`opus`) in parallel per chunk. Every LLM finding is verified against source by the other family before posting. A deterministic floor (lint / typecheck / tests on changed lines) adds tool-grounded findings. Codex also runs the final synthesis (merge, dedupe, label). Full reference: the plugin README.
 
 ## How to execute
 
@@ -23,7 +23,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/review.sh [ARGS]
 
 Pass the user's PR number or URL and any flags through unchanged. With no PR argument the script auto-detects the PR for the current branch. Do not run a review from a directory that is not a git checkout of the PR's repository.
 
-Prerequisites the script checks itself: `codex` (authenticated with `codex login` or `codex login --with-api-key`), `claude` (Claude Code >= 2.1.259), `gh` (authenticated), `jq`, and Node.js >= 20 for the AST chunker. The tree-sitter bindings for the AST chunker are installed by this plugin's `SessionStart` hook on first use; if the run reports "tree-sitter is not loadable", run `cd "${CLAUDE_PLUGIN_ROOT}/scripts" && npm ci`.
+Prerequisites the script checks itself: `codex` (Codex CLI >= 0.171.0; authenticated with `codex login`, `codex login --with-api-key`, or `CODEX_API_KEY` in the environment), `claude` (Claude Code >= 2.1.259), `gh` (authenticated), `jq`, and Node.js >= 20 for the AST chunker. The tree-sitter bindings for the AST chunker are installed by this plugin's `SessionStart` hook on first use; if the run reports "tree-sitter is not loadable", run `cd "${CLAUDE_PLUGIN_ROOT}/scripts" && npm ci`.
 
 ## Safety model
 
@@ -47,7 +47,7 @@ Report to the user: the verdict and what it means (`blocking` = do not merge yet
 | Code | Meaning |
 |------|---------|
 | 0 | Success — review posted (or rendered, with `--dry-run`) |
-| 1 | Missing prerequisite, auth not configured, or Claude Code older than 2.1.259 |
+| 1 | Missing prerequisite, auth not configured, Codex CLI older than 0.171.0, or Claude Code older than 2.1.259 |
 | 2 | PR not found, empty diff, or bad flag value |
 | 3 | Codex / Claude execution failed |
 | 4 | Failed to post comment |

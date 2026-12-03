@@ -1,6 +1,6 @@
 # Codex PR Review
 
-A Claude Code plugin that reviews pull requests using a **dual-family** AI pipeline — OpenAI Codex (`gpt-6.1-sol`) and Claude (`opus`) run in parallel — with every LLM finding independently verified against source code by the *other* family before being posted. A deterministic floor (lint + typecheck + tests on changed lines) anchors the LLM panel in real tool exit codes.
+A Claude Code plugin that reviews pull requests using a **dual-family** AI pipeline — OpenAI Codex (`gpt-6.2-sol`) and Claude (`opus`) run in parallel — with every LLM finding independently verified against source code by the *other* family before being posted. A deterministic floor (lint + typecheck + tests on changed lines) anchors the LLM panel in real tool exit codes.
 
 ## What It Does
 
@@ -21,7 +21,10 @@ Findings are filtered by a configurable confidence threshold (default 0.8) so yo
 ## Requirements
 
 - [Claude Code](https://code.claude.com/docs/en/overview) **2.1.259 or later** (also serves as the Claude reviewer + verifier; the script checks the version and exits 1 if it is older)
-- [Codex CLI](https://github.com/openai/codex) installed (`npm install -g @openai/codex`) and authenticated with `codex login` (ChatGPT account) or `codex login --with-api-key`
+- [Codex CLI](https://github.com/openai/codex) **0.171.0 or later** (`npm install -g @openai/codex`; update with `codex update`). 0.171.0 added GPT-6.2 Sol to the model catalog; the script checks the version and exits 1 if it is older
+- Codex authentication, one of:
+  - `codex login` (ChatGPT account) or `codex login --with-api-key` (stored login; `codex login status` must exit 0)
+  - `CODEX_API_KEY` in the environment of the review run. OpenAI recommends API keys for CI and other automation. The script never prints the key. Set it only for the review invocation, not as a job-level variable in a workflow that also runs repository-controlled code
 - [GitHub CLI](https://cli.github.com/) (`gh`) installed and authenticated
 - [jq](https://jqlang.github.io/jq/) installed
 - Node.js ≥ 20 (used by the AST-aware chunker for Python / TypeScript / Go)
@@ -89,7 +92,7 @@ Then restart Claude Code.
 | `PR_NUMBER` or `PR_URL` | auto-detect | PR to review. A URL is passed to `gh` verbatim, so it may name another repository (the current directory must still be a clone that can fetch that PR's head) |
 | `--mode` | `auto` | `auto`, `initial`, `followup`, or `delta` |
 | `--threshold` | `0.8` | Confidence threshold (post-verifier) |
-| `--model-codex` (alias `--model`) | `gpt-6.1-sol` | Codex reviewer, verifier, and synthesis model. Env: `CODEX_MODEL` |
+| `--model-codex` (alias `--model`) | `gpt-6.2-sol` | Codex reviewer, verifier, and synthesis model. See [Codex models](#codex-models). Env: `CODEX_MODEL` |
 | `--model-claude` | `opus` | Claude reviewer model (floating alias; pass a full ID to pin) |
 | `--model-verifier` | `opus` | Cross-family verifier for Codex findings. `haiku` is the cheap override |
 | env `MODEL_VERIFIER_ESCALATION` | `fable` | Model for the one escalation rerun of an inconclusive Claude-side verdict. Skipped when equal to `--model-verifier` |
@@ -108,13 +111,28 @@ Then restart Claude Code.
 
 Numeric flags are validated before any model call; a bad value exits 2.
 
+### Codex models
+
+`--model-codex` (or `CODEX_MODEL`) accepts any model in the Codex CLI catalog. The current GPT-6 tiers, with OpenAI's wording and standard API prices per 1M tokens (input / output):
+
+| Tier | Model | OpenAI's description | Price |
+|------|-------|----------------------|-------|
+| Sol (default) | `gpt-6.2-sol` | "Our go-to model for everyday work, from coding to powering agents at scale." Codex CLI default since 0.171.0 | $2.00 / $10.00 |
+| Astra | `gpt-6.2-astra` | "Our most capable model for your hardest projects, from start to finish." | $8.00 / $40.00 |
+| Terra | `gpt-6.1-terra` | "A fast, efficient model for visual reasoning, precise computer use, and clear, natural writing." | $1.00 / $5.00 |
+| Luna | `gpt-6-luna` | "Our most efficient model for focused, high-volume tasks." | $0.10 / $0.50 |
+
+`gpt-6.1-sol` (the 2.1.x default) still works at the same price as `gpt-6.2-sol` and has no deprecation date, but it is one generation behind. `gpt-5.3-codex` is deprecated. Prices apply to API-key auth; a ChatGPT login draws on plan credits instead. Sources: [models](https://developers.openai.com/api/docs/models), [pricing](https://developers.openai.com/api/docs/pricing).
+
+The Claude side uses floating aliases (`opus`, `fable`, `haiku`) that resolve inside the installed Claude Code, so they do not go stale between releases.
+
 ## Safety model
 
 The repository under review is untrusted input. A PR can add `.claude/settings.json` hooks, an `.mcp.json`, slash commands, or an `eslint.config.js`. The pipeline is built so none of that runs on your machine:
 
-- **PR-head worktree.** The PR head is checked out into a temporary `git worktree` under a private (0700) work directory and removed on exit. The planner, the deterministic floor, both reviewer families, and both verifiers use it as their working directory.
+- **PR-head worktree.** The PR head is checked out into a temporary `git worktree` under a private (0700) work directory and removed on exit. The planner, the deterministic floor, both reviewer families, and both verifiers use it as their working directory. The worktree is an untrusted directory to Codex by design: since Codex CLI 0.169.0, `codex exec` keeps project configuration and project-defined MCP servers disabled there, and the script never passes `--trust`. A `.codex/config.toml` or MCP server added by the PR cannot load.
 - **Sandboxed `claude -p`.** Every Claude call runs with `--restricted` (no command-running tools, no user/project/local settings, file tools confined to the worktree), `--tools Read,Grep` (the only built-in tools in context — `--allowedTools` would only pre-approve), `--disallowedTools "mcp__*" --strict-mcp-config` (no MCP servers), `--disable-slash-commands`, `--permission-prompts none` (anything that would prompt is denied), `--no-session-persistence`, and `--max-budget-usd`. This is why Claude Code 2.1.259 is the minimum.
-- **Codex** runs with `--sandbox read-only` in the worktree.
+- **Codex** runs with `--sandbox read-only` in the worktree (the documented "read-only non-interactive (CI)" mode: Codex can read files and run commands inside the read-only sandbox, and nothing is written).
 - **Deterministic floor.** Tool *commands* come only from the `.codex-pr-review.toml` in your local checkout, never from the PR. Auto-detection of `ruff` / `eslint` / `golangci-lint` / `tsc` is opt-in (`--deterministic-autodetect`) because those tools execute configuration files from the PR tree. Cross-repository (fork) PRs skip the floor unless you pass `--deterministic`.
 - **Prior-review state** (`<!-- codex-pr-review:meta ... -->` comments) is trusted only when posted by the authenticated `gh` user, and every value in it is validated (the `sha` must be hex) before it reaches `git`.
 - **Posted output.** Model text is escaped so it cannot close the HTML comments that carry the review data, and the prompts instruct both families to treat diff and file contents as data, not instructions, and never to quote files outside the diff.
@@ -152,7 +170,7 @@ The repository under review is untrusted input. A PR can add `.claude/settings.j
 - [persisting] [P2] `api/handler.go:88` — same nil deref, not addressed.
 
 ---
-*Reviewed by codex-pr-review v2 (codex=gpt-6.1-sol, claude=opus) | Threshold: 0.8 | 4 total findings, 3 reported*
+*Reviewed by codex-pr-review v2 (codex=gpt-6.2-sol, claude=opus) | Threshold: 0.8 | 4 total findings, 3 reported*
 
 <!-- codex-pr-review:meta v=2 sha=abc123 iteration=2 findings=3 verdict=needs-changes mode=followup-after-fixes prior_sha=def456 -->
 ```
@@ -209,7 +227,7 @@ PRs whose diff exceeds `--chunk-size` are split and reviewed in parallel:
 | Code | Meaning |
 |------|---------|
 | 0 | Success — review posted |
-| 1 | Missing prerequisite (codex / gh / jq, auth not configured, or Claude Code older than 2.1.259) |
+| 1 | Missing prerequisite (codex / gh / jq, auth not configured, Codex CLI older than 0.171.0, or Claude Code older than 2.1.259) |
 | 2 | PR not found, empty diff, bad flag value, or incompatible flag (e.g., `--mode delta` with no prior review) |
 | 3 | Codex / Claude execution failed |
 | 4 | Failed to post comment |
@@ -218,7 +236,7 @@ PRs whose diff exceeds `--chunk-size` are split and reviewed in parallel:
 
 ```
 codex-pr-review/
-├── .claude-plugin/plugin.json            # Plugin manifest (v2.1.0)
+├── .claude-plugin/plugin.json            # Plugin manifest (v2.2.0)
 ├── skills/codex-pr-review/SKILL.md       # Claude Code skill definition
 ├── hooks/hooks.json                      # SessionStart hook → scripts/ensure-tree-sitter.sh
 ├── install.sh                            # Standalone installer (stages into a temp dir, then atomically swaps into place)
