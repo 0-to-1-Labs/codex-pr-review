@@ -189,9 +189,11 @@ VERIFY_ENABLED="true"
 PR_ARG=""
 
 # ─── Models ───────────────────────────────────────────────────────────────────
-# Codex: Codex CLI's current default model. Override with --model-codex (alias
-# --model) or the CODEX_MODEL env var.
-MODEL_CODEX="${CODEX_MODEL:-gpt-6.1-sol}"
+# Codex: Codex CLI's current default model (GPT-6.2 Sol; the CLI default since
+# 0.171.0). Override with --model-codex (alias --model) or the CODEX_MODEL env
+# var. Other tiers: gpt-6.2-astra (most capable), gpt-6.1-terra (visual
+# reasoning / computer use / writing), gpt-6-luna (most efficient).
+MODEL_CODEX="${CODEX_MODEL:-gpt-6.2-sol}"
 MODEL="$MODEL_CODEX"   # v1 name, kept for the stdout summary / sentinel embed
 # Claude: floating aliases (`opus`, `fable`, `haiku`) resolve to the latest
 # model of each tier in the installed Claude Code, so the defaults do not go
@@ -244,6 +246,11 @@ DRY_RUN="false"
 # Minimum Claude Code version for the sandboxed `claude -p` invocation:
 # --restricted (2.1.248) and --permission-prompts none (2.1.259).
 CLAUDE_MIN_VERSION="2.1.259"
+# Minimum Codex CLI version: 0.171.0 added GPT-6.2 Sol / Astra to the model
+# catalog (the default model above), and 0.169.0 made `codex exec` keep project
+# configuration and project-defined MCP servers disabled in untrusted
+# directories, which is what the PR-head worktree is.
+CODEX_MIN_VERSION="0.171.0"
 
 # ─── Arg Parsing ──────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -338,7 +345,7 @@ Usage: review.sh [PR_NUMBER|PR_URL] [options]
 Options:
   --threshold FLOAT      Confidence threshold (default 0.8)
   --model MODEL          Codex model (alias for --model-codex)
-  --model-codex MODEL    Codex model (default gpt-6.1-sol; env CODEX_MODEL)
+  --model-codex MODEL    Codex model (default gpt-6.2-sol; env CODEX_MODEL)
   --model-claude MODEL   Claude reviewer model (default opus)
   --model-verifier MODEL Cross-family verifier model (default opus; haiku is the cheap override)
   --max-budget-usd USD   Spend cap per claude -p call (default 2.00)
@@ -360,7 +367,7 @@ Options:
                          it to stdout and to a private temp file
   -h, --help             Show this help and exit
 
-Env: MODEL_VERIFIER_ESCALATION (default fable), CODEX_MODEL, KEEP_WORKDIR=1
+Env: MODEL_VERIFIER_ESCALATION (default fable), CODEX_MODEL, CODEX_API_KEY, KEEP_WORKDIR=1
 USAGE
       exit 0
       ;;
@@ -429,12 +436,32 @@ check_prereqs() {
     exit 1
   fi
 
-  # Verify codex is authenticated. `codex login status` exits 0 for either a
-  # ChatGPT login or an API-key login.
-  if ! codex login status &>/dev/null 2>&1; then
+  # Verify the Codex CLI version. `codex --version` prints "codex-cli X.Y.Z".
+  local codex_ver
+  codex_ver=$(codex --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+  if [[ -z "$codex_ver" ]]; then
+    echo "Warning: could not parse \`codex --version\`; assuming it is >= $CODEX_MIN_VERSION." >&2
+  elif ! version_ge "$codex_ver" "$CODEX_MIN_VERSION"; then
+    echo "Error: Codex CLI $codex_ver is older than the minimum $CODEX_MIN_VERSION." >&2
+    echo "  The default model ($MODEL_CODEX) is in the model catalog from 0.171.0, and" >&2
+    echo "  0.169.0+ keeps project config and MCP servers disabled in untrusted" >&2
+    echo "  directories such as the PR-head worktree. Run: codex update" >&2
+    exit 1
+  fi
+
+  # Verify codex is authenticated. Two paths satisfy this check:
+  #   1. CODEX_API_KEY in the environment: `codex exec` reads it per run, no
+  #      stored login needed (OpenAI's recommended default for automation).
+  #      The value is never printed.
+  #   2. A stored login: `codex login status` exits 0 for either a ChatGPT
+  #      login or an API-key login (`codex login --with-api-key`).
+  if [[ -n "${CODEX_API_KEY:-}" ]]; then
+    echo "Using CODEX_API_KEY from the environment for Codex authentication." >&2
+  elif ! codex login status &>/dev/null 2>&1; then
     echo "Error: codex CLI is not authenticated." >&2
     echo "  Run: codex login                      (ChatGPT account)" >&2
     echo "  or:  codex login --with-api-key       (reads the key from stdin)" >&2
+    echo "  or:  export CODEX_API_KEY=...         (per-run key; recommended for CI)" >&2
     exit 1
   fi
 
