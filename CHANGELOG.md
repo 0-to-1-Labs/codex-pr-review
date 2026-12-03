@@ -1,5 +1,40 @@
 # Changelog
 
+## v2.2.0 — 2026-12-02
+
+Model catalog release. The Codex default moves to GPT-6.2 Sol, the Codex CLI
+floor is 0.171.0, and `CODEX_API_KEY` satisfies the auth preflight.
+
+### Changed
+
+- **Codex default model is `gpt-6.2-sol`** (was `gpt-6.1-sol`). It is the
+  Codex CLI default since 0.171.0 (2026-11-20) and costs the same
+  ($2 / $10 per 1M tokens). `--model-codex` and `CODEX_MODEL` still override
+  it. The README documents the GPT-6 tiers (`gpt-6.2-sol`, `gpt-6.2-astra`,
+  `gpt-6.1-terra`, `gpt-6-luna`) with OpenAI's wording and prices.
+  `gpt-6.1-sol` still works and has no deprecation date. The Claude side
+  (`opus` / `fable` / `haiku` aliases) is unchanged.
+- **Codex CLI 0.171.0 is the minimum.** The preflight parses
+  `codex --version`, prints the installed and required versions, and exits 1
+  with `codex update` when it is older. 0.171.0 added GPT-6.2 to the model
+  catalog; 0.169.0 made `codex exec` keep project config and MCP servers
+  disabled in untrusted directories, which the PR-head worktree is. The
+  script never passes `--trust`.
+- **`CODEX_API_KEY` satisfies the auth preflight.** When it is set, the
+  script skips `codex login status` and `codex exec` reads the key per run.
+  OpenAI recommends API keys for CI. The key is never printed. A stored
+  `codex login` / `codex login --with-api-key` still works.
+- **Sandbox unchanged.** Every `codex exec` keeps `--sandbox read-only`,
+  which the current docs list as the "read-only non-interactive (CI)" mode.
+- **Budget unchanged.** `--max-budget-usd` (2.00) caps `claude -p` calls
+  only; the GPT-6.2 Sol price equals the GPT-6.1 Sol price, so no cost note
+  needed a recompute.
+
+### Added
+
+- `tests/test-prereqs.sh`: the default model string, the Codex version gate
+  (rejects 0.159.2, accepts 0.171.0), and the `CODEX_API_KEY` auth path.
+
 ## v2.1.0 — 2026-09-30
 
 Security audit release. Every `claude -p` subprocess is now sandboxed, the
